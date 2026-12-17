@@ -12,15 +12,25 @@ public class Player {
     private final WebSocket connection;
     private String name;
     private final String color;
+    private final boolean bot;
     private int score;
     private boolean host;
     private boolean guessedThisTurn;
 
     public Player(String id, WebSocket connection, String name, String color) {
+        this(id, connection, name, color, false);
+    }
+
+    /**
+     * @param bot true when the client said it is a bot with {@code "clientType": "bot"} on join.
+     *            Bots play by the same rules. The flag only lets analytics tell AI and humans apart.
+     */
+    public Player(String id, WebSocket connection, String name, String color, boolean bot) {
         this.id = id;
         this.connection = connection;
         this.name = name;
         this.color = color;
+        this.bot = bot;
     }
 
     public void send(String json) {
@@ -43,6 +53,8 @@ public class Player {
 
     public String getColor() { return color; }
 
+    public boolean isBot() { return bot; }
+
     public int getScore() { return score; }
     public void setScore(int score) { this.score = score; }
 
@@ -54,6 +66,6 @@ public class Player {
 
     @Override
     public String toString() {
-        return "Player{id=" + id + ", name=" + name + ", score=" + score + ", host=" + host + "}";
+        return "Player{id=" + id + ", name=" + name + ", score=" + score + ", host=" + host + ", bot=" + bot + "}";
     }
 }

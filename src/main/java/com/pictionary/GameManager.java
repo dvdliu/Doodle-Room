@@ -60,7 +60,7 @@ public class GameManager {
         socketToRoom.put(socket, room);
 
         String name = json.has("name") ? json.get("name").getAsString() : "Player";
-        room.addPlayer(socket, name);
+        room.addPlayer(socket, name, isBot(json));
         log.info("Room {} created", code);
     }
 
@@ -73,7 +73,13 @@ public class GameManager {
         }
         String name = json.has("name") ? json.get("name").getAsString() : "Player";
         socketToRoom.put(socket, room);
-        room.addPlayer(socket, name);
+        room.addPlayer(socket, name, isBot(json));
+    }
+
+    /** Clients that are bots, like the Doodle Room AI player, send "clientType": "bot" when they join. */
+    private static boolean isBot(JsonObject json) {
+        return json.has("clientType") && json.get("clientType").isJsonPrimitive()
+            && "bot".equals(json.get("clientType").getAsString());
     }
 
     /** Called on explicit LEAVE_ROOM as well as socket close. */

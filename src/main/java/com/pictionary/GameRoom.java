@@ -84,6 +84,10 @@ public class GameRoom {
     // ── Connection lifecycle ──
 
     public synchronized Player addPlayer(WebSocket socket, String requestedName) {
+        return addPlayer(socket, requestedName, false);
+    }
+
+    public synchronized Player addPlayer(WebSocket socket, String requestedName, boolean bot) {
         String name = (requestedName == null || requestedName.isBlank()) ? "Player" : requestedName.trim();
         if (name.length() > 20) name = name.substring(0, 20);
 
@@ -91,7 +95,7 @@ public class GameRoom {
         String color = PLAYER_COLORS[colorIndex % PLAYER_COLORS.length];
         colorIndex++;
 
-        Player player = new Player(id, socket, name, color);
+        Player player = new Player(id, socket, name, color, bot);
         boolean first = players.isEmpty();
         players.put(socket, player);
         if (first) player.setHost(true);
