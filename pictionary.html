@@ -332,7 +332,7 @@
     </div>
     <button class="btn secondary" id="join-room-btn">Join Room</button>
     <div class="error-text" id="entry-error"></div>
-    <div class="hint-text" style="text-align:center"><span id="ws-note">Connects to ws://localhost:8081</span> · <a href="index.html" style="color:var(--c-purple)">← Back to free draw</a></div>
+    <div class="hint-text" style="text-align:center"><span id="ws-note">Connects to ws://localhost:8081</span> · <a href="index.html" id="back-link" style="color:var(--c-purple)">← Back to free draw</a></div>
   </div>
 </div>
 
@@ -486,6 +486,8 @@
 const DOODLE_HOST = (window.DOODLE_SERVER || '').trim().replace(/^[a-z]+:\/\//i, '').replace(/\/+$/, '');
 const WS_URL = DOODLE_HOST ? `wss://${DOODLE_HOST}/pictionary` : 'ws://localhost:8081';
 document.getElementById('ws-note').textContent = `Connects to ${WS_URL}`;
+// Hosted pages use clean URLs. Opened from disk the link needs index.html.
+if (location.protocol !== 'file:') document.getElementById('back-link').href = '/';
 const $ = id => document.getElementById(id);
 
 // ══════════════════════════ STATE ══════════════════════════

@@ -876,7 +876,8 @@ $('mode-freedraw-btn').addEventListener('click', () => {
   $('name-input').focus();
 });
 $('mode-pictionary-btn').addEventListener('click', () => {
-  window.location.href = 'pictionary.html';
+  // Opened from disk the file name needs .html. Hosted, /pictionary serves the same page.
+  window.location.href = location.protocol === 'file:' ? 'pictionary.html' : '/pictionary';
 });
 </script>
 </body>

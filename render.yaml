@@ -11,6 +11,11 @@ services:
     runtime: static
     buildCommand: mkdir -p public && cp index.html pictionary.html public/ && echo "window.DOODLE_SERVER = '$DOODLE_SERVER';" > public/config.js
     staticPublishPath: ./public
+    # Serve pictionary.html at /pictionary so the URL has no .html.
+    routes:
+      - type: rewrite
+        source: /pictionary
+        destination: /pictionary.html
     envVars:
       # The server's public host, like doodle-room-server.onrender.com. A leading https:// or trailing slash is fine.
       - key: DOODLE_SERVER
