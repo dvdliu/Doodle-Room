@@ -443,7 +443,7 @@
     <div class="turn-banner">
       <div class="turn-banner-top">
         <div class="turn-status" id="turn-status">Waiting for the game to start...</div>
-        <button class="kick-btn" id="vote-kick-btn" hidden>🥾 Vote kick</button>
+        <button class="kick-btn" id="vote-kick-btn" hidden>VOTE KICK</button>
         <div class="timer-num" id="timer-num"></div>
       </div>
       <div class="timer-bar-track"><div class="timer-bar-fill" id="timer-bar-fill" style="width:0%"></div></div>
@@ -459,8 +459,8 @@
         <div class="vote-title" id="vote-title"></div>
         <div class="vote-progress" id="vote-progress"></div>
         <div class="vote-actions" id="vote-actions">
-          <button class="btn kick" id="vote-yes-btn">Kick</button>
-          <button class="btn secondary" id="vote-no-btn">Keep them</button>
+          <button class="btn kick" id="vote-yes-btn">YES</button>
+          <button class="btn secondary" id="vote-no-btn">NO</button>
         </div>
       </div>
 
@@ -1151,9 +1151,9 @@ $('vote-no-btn').addEventListener('click', () => send({ type: 'VOTE_KICK_VOTE', 
 function renderVote() {
   if (!voteState) return;
   const secs = Math.max(0, Math.ceil((voteDeadline - Date.now()) / 1000));
-  $('vote-title').textContent = `🥾 ${voteState.starterName} wants to kick ${voteState.targetName}`;
+  $('vote-title').textContent = `${voteState.starterName} VOTES TO KICK ${voteState.targetName}`;
   $('vote-progress').textContent =
-    `${voteState.yesIds.length} of ${voteState.voterIds.length} voted to kick · everyone must agree · ${secs}s`;
+    `${voteState.yesIds.length} of ${voteState.voterIds.length} vote to kick · ${secs}s`;
   const canVote = voteState.voterIds.includes(myId) && !voteState.yesIds.includes(myId);
   $('vote-actions').hidden = !canVote;
 }
