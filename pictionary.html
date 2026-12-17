@@ -1151,7 +1151,7 @@ $('vote-no-btn').addEventListener('click', () => send({ type: 'VOTE_KICK_VOTE', 
 function renderVote() {
   if (!voteState) return;
   const secs = Math.max(0, Math.ceil((voteDeadline - Date.now()) / 1000));
-  $('vote-title').textContent = `${voteState.starterName} VOTES TO KICK ${voteState.targetName}`;
+  $('vote-title').textContent = `${voteState.starterName} has started a vote to kick ${voteState.targetName}`;
   $('vote-progress').textContent =
     `${voteState.yesIds.length} of ${voteState.voterIds.length} vote to kick · ${secs}s`;
   const canVote = voteState.voterIds.includes(myId) && !voteState.yesIds.includes(myId);
