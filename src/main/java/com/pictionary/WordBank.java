@@ -64,7 +64,15 @@ public class WordBank {
         if (cats.contains(EASY)) pool.addAll(Arrays.asList(EASY_WORDS));
         if (cats.contains(MEDIUM)) pool.addAll(Arrays.asList(MEDIUM_WORDS));
         if (cats.contains(HARD)) pool.addAll(Arrays.asList(HARD_WORDS));
+        return pickFromPool(count, pool, usedLowercase);
+    }
 
+    /** Picks only from the host's custom words, for lobbies that turn off the built-in bank. */
+    public static List<String> pickCustomOnly(int count, List<String> customWords, Set<String> usedLowercase) {
+        return pickFromPool(count, customWords == null ? List.of() : customWords, usedLowercase);
+    }
+
+    private static List<String> pickFromPool(int count, List<String> pool, Set<String> usedLowercase) {
         // Dedupe while preserving order, then prefer words not yet used this game.
         List<String> distinct = new ArrayList<>(new LinkedHashSet<>(pool));
         List<String> fresh = new ArrayList<>();

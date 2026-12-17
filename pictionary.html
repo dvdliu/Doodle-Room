@@ -177,6 +177,28 @@
   }
   .color-custom input { width: 64px; height: 32px; border: none; background: transparent; cursor: pointer; padding: 0; }
 
+  /* Vote kick */
+  .kick-btn {
+    margin-left: auto; padding: 4px 10px; font-size: 12px; font-family: inherit; cursor: pointer;
+    background: transparent; color: var(--muted); border: 1px solid var(--border); border-radius: 999px;
+  }
+  .kick-btn:hover:not(:disabled) { color: var(--c-red); border-color: var(--c-red); }
+  .kick-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .kick-btn[hidden] { display: none; }
+  .vote-panel {
+    position: absolute; top: 12px; left: 50%; transform: translateX(-50%); z-index: 35;
+    width: min(340px, calc(100% - 24px)); padding: 12px 14px; border-radius: 12px;
+    background: rgba(26,26,30,0.95); border: 1px solid var(--c-red); color: var(--text);
+    box-shadow: 0 6px 20px rgba(0,0,0,0.35); display: flex; flex-direction: column; gap: 8px;
+  }
+  .vote-panel[hidden] { display: none; }
+  .vote-title { font-size: 13px; font-weight: 500; }
+  .vote-progress { font-size: 12px; color: var(--muted); }
+  .vote-actions { display: flex; gap: 8px; }
+  .vote-actions[hidden] { display: none; }
+  .vote-actions .btn { flex: 1; padding: 8px; }
+  .vote-actions .btn.kick { background: var(--c-red); }
+
   /* Emoji reactions */
   .reaction-bar {
     position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 25;
@@ -382,6 +404,9 @@
       <div class="field">
         <label>Custom words (optional — comma or newline separated)</label>
         <textarea id="cfg-custom-words" placeholder="e.g. inside joke, our cat, that one meme"></textarea>
+        <div class="category-row">
+          <label><input type="checkbox" id="cfg-custom-only" /> Use only my custom words (at least 3)</label>
+        </div>
       </div>
 
       <div class="error-text" id="lobby-error"></div>
@@ -418,6 +443,7 @@
     <div class="turn-banner">
       <div class="turn-banner-top">
         <div class="turn-status" id="turn-status">Waiting for the game to start...</div>
+        <button class="kick-btn" id="vote-kick-btn" hidden>🥾 Vote kick</button>
         <div class="timer-num" id="timer-num"></div>
       </div>
       <div class="timer-bar-track"><div class="timer-bar-fill" id="timer-bar-fill" style="width:0%"></div></div>
@@ -427,6 +453,16 @@
 
     <div class="canvas-wrap not-drawer" id="canvas-wrap">
       <canvas id="canvas"></canvas>
+
+      <!-- Vote to kick the drawer -->
+      <div class="vote-panel" id="vote-panel" hidden>
+        <div class="vote-title" id="vote-title"></div>
+        <div class="vote-progress" id="vote-progress"></div>
+        <div class="vote-actions" id="vote-actions">
+          <button class="btn kick" id="vote-yes-btn">Kick</button>
+          <button class="btn secondary" id="vote-no-btn">Keep them</button>
+        </div>
+      </div>
 
       <!-- Emoji reactions (guessers, while someone draws) -->
       <div class="reaction-bar" id="reaction-bar" hidden></div>
@@ -579,6 +615,9 @@ function handleServerEvent(ev) {
     case 'LETTER_REVEAL': state.maskedWord = ev.maskedWord; renderWordDisplay(); break;
     case 'CHAT_MESSAGE': onChatMessage(ev); break;
     case 'REACTION': showReaction(ev); break;
+    case 'VOTE_KICK_UPDATE': onVoteKickUpdate(ev); break;
+    case 'VOTE_KICK_RESULT': onVoteKickResult(ev); break;
+    case 'KICKED': onKicked(ev); break;
     case 'SCORE_UPDATE': onScoreUpdate(ev); break;
     case 'TURN_END': onTurnEnd(ev); break;
     case 'GAME_OVER': onGameOver(ev); break;
@@ -593,6 +632,8 @@ function handleServerEvent(ev) {
 function onServerError(ev) {
   if ($('entry-screen').hasAttribute('hidden') === false || !myId) {
     $('entry-error').textContent = ev.message;
+  } else if (!$('game-screen').hasAttribute('hidden')) {
+    addChatSystem(ev.message);
   } else {
     $('lobby-error').textContent = ev.message;
     setTimeout(() => { $('lobby-error').textContent = ''; }, 3500);
@@ -625,6 +666,8 @@ function onRoomState(ev) {
     renderTurnBanner();
     renderWordDisplay();
   }
+  // Vote kick depends on how many players are in the room.
+  updateVoteKickButton();
 }
 
 function showScreen(which) {
@@ -649,17 +692,36 @@ function renderLobby() {
     $('cat-easy').checked = state.config.categories.includes('easy');
     $('cat-medium').checked = state.config.categories.includes('medium');
     $('cat-hard').checked = state.config.categories.includes('hard');
-    $('cfg-custom-words').value = (state.config.customWords || []).join(', ');
+    $('cfg-custom-only').checked = !!state.config.customOnly;
   }
+  // The host's word box is never rewritten from the server, so typing is never interrupted.
+  // The server trims each word, and other players see the cleaned-up list.
+  if (!host) $('cfg-custom-words').value = (state.config.customWords || []).join(', ');
 
-  [$('cfg-rounds'), $('cfg-draw-seconds'), $('cat-easy'), $('cat-medium'), $('cat-hard'), $('cfg-custom-words')]
+  [$('cfg-rounds'), $('cfg-draw-seconds'), $('cfg-custom-words'), $('cfg-custom-only')]
     .forEach(el => el.disabled = !host);
+  updateCategoryBoxes();
 
   $('start-game-btn').hidden = !host;
-  $('start-game-btn').disabled = state.players.length < 2;
-  $('lobby-hint').textContent = host
-    ? (state.players.length < 2 ? 'Need at least 2 players to start.' : 'Ready when you are.')
-    : 'Waiting for the host to start...';
+  $('start-game-btn').disabled = state.players.length < 2 || needsMoreCustomWords();
+  $('lobby-hint').textContent = !host ? 'Waiting for the host to start...'
+    : state.players.length < 2 ? 'Need at least 2 players to start.'
+    : needsMoreCustomWords() ? 'Add at least 3 custom words, or untick "Use only my custom words".'
+    : 'Ready when you are.';
+}
+
+function customWordsFromBox() {
+  return [...new Set($('cfg-custom-words').value.split(/[,\n]/).map(w => w.trim()).filter(Boolean))];
+}
+
+function needsMoreCustomWords() {
+  return $('cfg-custom-only').checked && customWordsFromBox().length < 3;
+}
+
+// The built-in categories don't apply while only custom words are used.
+function updateCategoryBoxes() {
+  const off = !isHost() || $('cfg-custom-only').checked;
+  [$('cat-easy'), $('cat-medium'), $('cat-hard')].forEach(el => el.disabled = off);
 }
 
 function sendConfigUpdate() {
@@ -667,21 +729,23 @@ function sendConfigUpdate() {
   if ($('cat-easy').checked) categories.push('easy');
   if ($('cat-medium').checked) categories.push('medium');
   if ($('cat-hard').checked) categories.push('hard');
-  const customWords = $('cfg-custom-words').value.split(/[,\n]/).map(w => w.trim()).filter(Boolean);
 
   send({
     type: 'LOBBY_UPDATE_CONFIG',
     rounds: parseInt($('cfg-rounds').value) || 3,
     drawSeconds: parseInt($('cfg-draw-seconds').value) || 80,
-    categories, customWords,
+    categories,
+    customWords: customWordsFromBox(),
+    customOnly: $('cfg-custom-only').checked,
   });
   configDirty = false;
 }
 
-['cfg-rounds', 'cfg-draw-seconds', 'cat-easy', 'cat-medium', 'cat-hard', 'cfg-custom-words'].forEach(id => {
+['cfg-rounds', 'cfg-draw-seconds', 'cat-easy', 'cat-medium', 'cat-hard', 'cfg-custom-words', 'cfg-custom-only'].forEach(id => {
   $(id).addEventListener('input', () => {
     configDirty = true;
     if (id === 'cfg-draw-seconds') $('cfg-draw-seconds-val').textContent = $('cfg-draw-seconds').value + 's';
+    if (id === 'cfg-custom-only') updateCategoryBoxes();
     clearTimeout(configDebounce);
     configDebounce = setTimeout(sendConfigUpdate, 500);
   });
@@ -704,6 +768,7 @@ function onTurnStart(ev) {
   state.round = ev.round;
   state.totalRounds = ev.totalRounds;
   state.phase = 'PICKING_WORD';
+  kickUsedThisTurn = false;
   myWord = null;
   state.maskedWord = '';
   clearCanvas();
@@ -717,6 +782,7 @@ function onTurnStart(ev) {
     $('waiting-pick-name').textContent = ev.drawerName;
     $('waiting-pick-overlay').removeAttribute('hidden');
   }
+  updateVoteKickButton();
 }
 
 function onWordOptions(ev) {
@@ -784,6 +850,7 @@ function onTurnEnd(ev) {
     timeout: "Time's up!",
     all_guessed: 'Everyone guessed it!',
     drawer_left: 'The drawer left.',
+    drawer_kicked: 'The drawer was voted out.',
   }[ev.reason] || 'Turn over!';
   $('turn-end-reason').textContent = reasonText;
   $('turn-end-word').textContent = 'The word was: ' + ev.word;
@@ -919,6 +986,7 @@ function updateGuessInputEnabled() {
   $('guess-input').disabled = disable;
   $('guess-send-btn').disabled = disable;
   updateReactionBar();
+  updateVoteKickButton();
   $('guess-input').placeholder = isDrawer() ? "You're drawing — can't guess!"
     : (iGuessedAlready ? 'You guessed it! 🎉' : 'Type a guess or chat...');
 }
@@ -1053,6 +1121,78 @@ function showReaction(ev) {
   name.style.background = ev.color || '#555';
   el.addEventListener('animationend', () => el.remove());
   wrap.appendChild(el);
+}
+
+// ── Vote kick ──
+// Any guesser can start one vote per drawer's turn. Every guesser has to vote yes to kick.
+let kickUsedThisTurn = false;
+let voteState = null;     // the last VOTE_KICK_UPDATE while a vote runs
+let voteDeadline = 0;
+let voteTimer = null;
+
+function updateVoteKickButton() {
+  const btn = $('vote-kick-btn');
+  btn.hidden = !(state.phase === 'PICKING_WORD' || state.phase === 'DRAWING') || state.drawerId === myId;
+  const tooFew = state.players.length < 3;
+  btn.disabled = tooFew || kickUsedThisTurn || !!voteState;
+  btn.title = tooFew ? 'Vote kick needs at least 3 players'
+    : kickUsedThisTurn ? 'You can start one vote per turn'
+    : voteState ? 'A vote is already running' : 'Start a vote to kick the drawer';
+}
+
+$('vote-kick-btn').addEventListener('click', () => {
+  send({ type: 'VOTE_KICK_START' });
+  kickUsedThisTurn = true;
+  updateVoteKickButton();
+});
+$('vote-yes-btn').addEventListener('click', () => send({ type: 'VOTE_KICK_VOTE', yes: true }));
+$('vote-no-btn').addEventListener('click', () => send({ type: 'VOTE_KICK_VOTE', yes: false }));
+
+function renderVote() {
+  if (!voteState) return;
+  const secs = Math.max(0, Math.ceil((voteDeadline - Date.now()) / 1000));
+  $('vote-title').textContent = `🥾 ${voteState.starterName} wants to kick ${voteState.targetName}`;
+  $('vote-progress').textContent =
+    `${voteState.yesIds.length} of ${voteState.voterIds.length} voted to kick · everyone must agree · ${secs}s`;
+  const canVote = voteState.voterIds.includes(myId) && !voteState.yesIds.includes(myId);
+  $('vote-actions').hidden = !canVote;
+}
+
+function onVoteKickUpdate(ev) {
+  voteState = ev;
+  voteDeadline = Date.now() + ev.secondsLeft * 1000;
+  $('vote-panel').hidden = false;
+  renderVote();
+  clearInterval(voteTimer);
+  voteTimer = setInterval(renderVote, 500);
+  updateVoteKickButton();
+}
+
+function onVoteKickResult(ev) {
+  voteState = null;
+  clearInterval(voteTimer);
+  $('vote-panel').hidden = true;
+  const name = ev.targetName || 'the drawer';
+  const text = {
+    unanimous: `🥾 ${name} was voted out.`,
+    voted_no: `The vote to kick ${name} failed. ${ev.byName || 'Someone'} voted to keep them.`,
+    timeout: `The vote to kick ${name} ran out of time.`,
+    turn_over: `The vote to kick ${name} ended with the turn.`,
+  }[ev.reason] || 'The vote was cancelled.';
+  addChatSystem(text);
+  updateVoteKickButton();
+}
+
+function onKicked(ev) {
+  // Show the message on the entry screen after reloading.
+  sessionStorage.setItem('doodle-kicked', ev.message || 'You were voted out of the room.');
+  location.reload();
+}
+
+const kickedMessage = sessionStorage.getItem('doodle-kicked');
+if (kickedMessage) {
+  sessionStorage.removeItem('doodle-kicked');
+  $('entry-error').textContent = kickedMessage;
 }
 
 $('brush-slider').addEventListener('input', () => { brushSize = parseInt($('brush-slider').value); });

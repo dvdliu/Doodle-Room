@@ -67,6 +67,8 @@ public class GameManager {
     private void createRoom(WebSocket socket, JsonObject json) {
         String code = generateRoomCode();
         GameRoom room = new GameRoom(code, scheduler, events);
+        // A player voted out of the room stops being routed to it.
+        room.setKickListener(socketToRoom::remove);
         rooms.put(code, room);
         socketToRoom.put(socket, room);
 

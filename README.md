@@ -175,13 +175,15 @@ Client → server:
 | `CREATE_ROOM`         | anyone          | Create a new lobby; sender becomes host. Bots add `"clientType": "bot"` |
 | `JOIN_ROOM`           | anyone          | Join an existing lobby by room code. Bots add `"clientType": "bot"` |
 | `LEAVE_ROOM`          | anyone          | Leave the current lobby                               |
-| `LOBBY_UPDATE_CONFIG` | host, in LOBBY  | Set rounds / draw time / word categories / custom words |
+| `LOBBY_UPDATE_CONFIG` | host, in LOBBY  | Set rounds / draw time / word categories / custom words / `customOnly` |
 | `START_GAME`          | host, in LOBBY  | Shuffle turn order and begin round 1                  |
 | `RESTART_GAME`        | host, after GAME_OVER | Reset scores and return to the lobby            |
 | `WORD_CHOICE`         | current drawer  | Pick one of the 3 offered words                       |
 | `DRAW` / `LINE` / `CLEAR` | current drawer | Same shape as the whiteboard's draw events, relayed to the room |
 | `CHAT_GUESS`          | anyone          | A chat message; evaluated as a guess if you're an active guesser |
 | `REACTION`            | guessers, while DRAWING | An emoji reaction to the drawing, like `{"type":"REACTION","emoji":"🔥"}` |
+| `VOTE_KICK_START`     | guessers, once per turn | Start a vote to kick the current drawer. The starter counts as a yes |
+| `VOTE_KICK_VOTE`      | guessers        | `{"yes": true}` to kick or `{"yes": false}` to keep the drawer |
 
 Server → client:
 
@@ -200,7 +202,10 @@ Server → client:
 | `CHAT_MESSAGE`  | all            | `kind: "normal" \| "close" \| "correct"` — see below              |
 | `SCORE_UPDATE`  | all            | Latest scores after a correct guess                               |
 | `REACTION`      | all            | An emoji someone sent, with their name and color                  |
-| `TURN_END`      | all            | Reveals the real word; reason is `timeout`, `all_guessed`, or `drawer_left` |
+| `VOTE_KICK_UPDATE` | all         | A running vote: who started it, the drawer, voter and yes ids, seconds left |
+| `VOTE_KICK_RESULT` | all         | How a vote ended. `reason` is `unanimous`, `voted_no`, `timeout`, `turn_over`, or `cancelled` |
+| `KICKED`        | kicked drawer  | You were voted out. The server stops routing your messages to the room |
+| `TURN_END`      | all            | Reveals the real word; reason is `timeout`, `all_guessed`, `drawer_left`, or `drawer_kicked` |
 | `GAME_OVER`     | all            | Final scores, sorted highest first                                 |
 | `ERROR`         | one connection | A rejected action (wrong turn, room not found, etc.)               |
 
@@ -209,6 +214,10 @@ Server → client:
 **Scoring**: a correct guess earns `max(20, 100 - 20×priorCorrectGuessers) + min(30, secondsLeft/2)` points (faster and earlier guesses score more); the drawer earns a flat +10 per correct guesser.
 
 **Reactions**: while someone draws, the other players can send emoji that float up over the drawing for everyone. The server accepts only the emoji in `GameRoom.REACTIONS`, ignores the drawer, and takes at most one reaction per player every 250ms.
+
+**Vote kick**: while someone picks a word or draws, any guesser can start a vote to kick them. It needs at least 3 players in the room, and a running vote is cancelled if fewer remain. Every human guesser has to vote yes. Bots don't vote and aren't counted. One no vote or 20 seconds without agreement ends the vote. Each guesser can start one vote per drawer's turn. A kicked drawer is removed from the room and the turn ends with reason `drawer_kicked`.
+
+**Custom words only**: when the host sets `customOnly`, turns use only the host's custom words and skip the built-in categories. The game needs at least 3 different custom words to start this way.
 
 **Letter reveals**: up to `min(5, letterCount/2)` random letters are revealed at evenly spaced points across the configured draw time.
 

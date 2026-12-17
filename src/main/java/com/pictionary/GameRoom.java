@@ -21,6 +21,7 @@ import java.util.UUID;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 
 /**
  * One Pictionary lobby/game: owns the player list, lobby config, turn rotation, word
@@ -45,6 +46,9 @@ public class GameRoom {
     static final Set<String> REACTIONS = Set.of("😂", "😍", "🔥", "👏", "🤔", "😮", "💀", "❤️");
     private static final long REACTION_COOLDOWN_MS = 250;
 
+    // How long guessers have to finish a vote to kick the drawer.
+    static final int VOTE_KICK_SECONDS = 20;
+
     public enum Phase { LOBBY, PICKING_WORD, DRAWING, TURN_END, GAME_OVER }
 
     private interface Filler { void fill(JsonObject o); }
@@ -60,6 +64,11 @@ public class GameRoom {
     private int drawSeconds = 80;
     private Set<String> categories = new LinkedHashSet<>(WordBank.ALL_CATEGORIES);
     private List<String> customWords = new ArrayList<>();
+    // When on, words come only from customWords and the built-in categories are ignored.
+    private boolean customOnly = false;
+    static final int MIN_CUSTOM_ONLY_WORDS = 3;
+    // Vote kick needs a drawer and at least two guessers.
+    static final int MIN_VOTE_KICK_PLAYERS = 3;
 
     // ── Game state ──
     private Phase phase = Phase.LOBBY;
@@ -74,6 +83,16 @@ public class GameRoom {
     private int secondsLeft;
     private int turnToken = 0;
     private final Map<String, Long> lastReactionAt = new HashMap<>();
+
+    // ── Vote kick state. voteStarterId is null when no vote is running. ──
+    private String voteStarterId;
+    private final Set<String> voteYes = new HashSet<>();
+    private long voteStartedAt;
+    private int voteToken = 0;
+    // Guessers who already started a vote during this drawer's turn.
+    private final Set<String> kickStartersThisTurn = new HashSet<>();
+    // Lets GameManager forget a kicked player's socket.
+    private Consumer<WebSocket> kickListener = socket -> { };
     private final List<ScheduledFuture<?>> pendingFutures = new ArrayList<>();
     private final List<JsonObject> strokeHistory = new ArrayList<>();
 
@@ -133,11 +152,22 @@ public class GameRoom {
             o.addProperty("color", player.getColor());
         }));
         broadcastRoomState();
+        // A newcomer is a voter too, so show them any running vote.
+        if (voteStarterId != null) broadcastVoteUpdate();
         log.info("Room {}: {} joined ({} total)", roomCode, player.getName(), players.size());
         return player;
     }
 
+    public synchronized void setKickListener(Consumer<WebSocket> listener) {
+        this.kickListener = listener;
+    }
+
     public synchronized void removePlayer(WebSocket socket) {
+        removePlayer(socket, "drawer_left");
+    }
+
+    /** @param drawerReason the TURN_END reason to use if this player was drawing */
+    private void removePlayer(WebSocket socket, String drawerReason) {
         Player player = players.remove(socket);
         if (player == null) return;
 
@@ -159,7 +189,14 @@ public class GameRoom {
             if (players.size() < 2) {
                 endGame();
             } else if (wasDrawer) {
-                endTurn("drawer_left");
+                endTurn(drawerReason);
+            } else if (voteStarterId != null) {
+                if (players.size() < MIN_VOTE_KICK_PLAYERS) {
+                    finishVote(false, "cancelled", null);
+                } else {
+                    // One fewer voter can be enough to make the vote unanimous.
+                    checkVote();
+                }
             }
         }
 
@@ -183,6 +220,8 @@ public class GameRoom {
             case "DRAW": case "LINE": case "CLEAR": handleDrawEvent(sender, json); break;
             case "CHAT_GUESS": handleChatGuess(sender, json); break;
             case "REACTION": handleReaction(sender, json); break;
+            case "VOTE_KICK_START": handleVoteKickStart(sender); break;
+            case "VOTE_KICK_VOTE": handleVoteKickVote(sender, json); break;
             case "LEAVE_ROOM": break; // handled by GameManager (socket bookkeeping)
             default: log.warn("Room {}: unknown message type '{}'", roomCode, type);
         }
@@ -210,6 +249,7 @@ public class GameRoom {
             }
             customWords = words;
         }
+        if (json.has("customOnly")) customOnly = json.get("customOnly").getAsBoolean();
         broadcastRoomState();
     }
 
@@ -217,6 +257,10 @@ public class GameRoom {
         if (!sender.isHost()) { sendError(sender, "Only the host can start the game."); return; }
         if (phase != Phase.LOBBY) return;
         if (players.size() < 2) { sendError(sender, "Need at least 2 players to start."); return; }
+        if (customOnly && new LinkedHashSet<>(customWords).size() < MIN_CUSTOM_ONLY_WORDS) {
+            sendError(sender, "Add at least " + MIN_CUSTOM_ONLY_WORDS + " custom words to play with only your own words.");
+            return;
+        }
 
         List<String> ids = new ArrayList<>();
         for (Player p : players.values()) ids.add(p.getId());
@@ -274,11 +318,14 @@ public class GameRoom {
         phase = Phase.PICKING_WORD;
         currentDrawerId = drawer.getId();
         for (Player p : players.values()) p.setGuessedThisTurn(false);
+        kickStartersThisTurn.clear();
         strokeHistory.clear();
 
         Set<String> usedLower = new HashSet<>();
         for (String w : usedWords) usedLower.add(w.toLowerCase());
-        wordOptions = WordBank.pickOptions(3, categories, customWords, usedLower);
+        wordOptions = customOnly
+            ? WordBank.pickCustomOnly(3, customWords, usedLower)
+            : WordBank.pickOptions(3, categories, customWords, usedLower);
         if (wordOptions.isEmpty()) {
             // Safety net: e.g. the host disabled every category and gave no custom words.
             // Fall back to the full default bank so the turn can never get permanently stuck.
@@ -475,6 +522,132 @@ public class GameRoom {
         }));
     }
 
+    // ── Vote kick ──
+    //
+    // Any human guesser can start a vote to kick the current drawer, once per drawer's turn.
+    // It passes only if every human guesser votes yes. One no vote or the time limit ends it.
+    // Bots never vote, so they are not counted.
+
+    private boolean canVote(Player p) {
+        return !p.isBot() && !p.getId().equals(currentDrawerId);
+    }
+
+    private List<Player> eligibleVoters() {
+        List<Player> voters = new ArrayList<>();
+        for (Player p : players.values()) if (canVote(p)) voters.add(p);
+        return voters;
+    }
+
+    private synchronized void handleVoteKickStart(Player sender) {
+        if (phase != Phase.PICKING_WORD && phase != Phase.DRAWING) {
+            sendError(sender, "You can only vote to kick while someone is drawing.");
+            return;
+        }
+        if (!canVote(sender)) return;
+        if (players.size() < MIN_VOTE_KICK_PLAYERS) {
+            sendError(sender, "Vote kick needs at least " + MIN_VOTE_KICK_PLAYERS + " players.");
+            return;
+        }
+        if (voteStarterId != null) { sendError(sender, "A vote is already running."); return; }
+        if (kickStartersThisTurn.contains(sender.getId())) {
+            sendError(sender, "You already started a vote this turn.");
+            return;
+        }
+
+        kickStartersThisTurn.add(sender.getId());
+        voteStarterId = sender.getId();
+        voteYes.clear();
+        voteYes.add(sender.getId());
+        voteStartedAt = System.currentTimeMillis();
+        final int token = ++voteToken;
+        pendingFutures.add(scheduler.schedule(() -> {
+            synchronized (GameRoom.this) {
+                if (token == voteToken && voteStarterId != null) finishVote(false, "timeout", null);
+            }
+        }, VOTE_KICK_SECONDS, TimeUnit.SECONDS));
+
+        if (!checkVote()) broadcastVoteUpdate();
+    }
+
+    private synchronized void handleVoteKickVote(Player sender, JsonObject json) {
+        if (voteStarterId == null || !canVote(sender)) return;
+        boolean yes = json.has("yes") && json.get("yes").isJsonPrimitive() && json.get("yes").getAsBoolean();
+        if (!yes) {
+            finishVote(false, "voted_no", sender.getName());
+            return;
+        }
+        voteYes.add(sender.getId());
+        if (!checkVote()) broadcastVoteUpdate();
+    }
+
+    /** Kicks the drawer if every voter said yes. Returns true if the vote ended. */
+    private boolean checkVote() {
+        List<Player> voters = eligibleVoters();
+        if (voters.isEmpty()) {
+            finishVote(false, "cancelled", null);
+            return true;
+        }
+        for (Player p : voters) if (!voteYes.contains(p.getId())) return false;
+
+        finishVote(true, "unanimous", null);
+        kickDrawer();
+        return true;
+    }
+
+    private void finishVote(boolean passed, String reason, String byName) {
+        Player target = findById(currentDrawerId);
+        broadcast(msg("VOTE_KICK_RESULT", o -> {
+            o.addProperty("passed", passed);
+            o.addProperty("reason", reason);
+            if (target != null) o.addProperty("targetName", target.getName());
+            if (byName != null) o.addProperty("byName", byName);
+        }));
+        voteStarterId = null;
+        voteYes.clear();
+        voteToken++;
+    }
+
+    private void broadcastVoteUpdate() {
+        Player starter = findById(voteStarterId);
+        Player target = findById(currentDrawerId);
+        List<Player> voters = eligibleVoters();
+        int secondsLeft = (int) Math.max(0,
+            VOTE_KICK_SECONDS - (System.currentTimeMillis() - voteStartedAt) / 1000);
+        broadcast(msg("VOTE_KICK_UPDATE", o -> {
+            o.addProperty("starterName", starter != null ? starter.getName() : "Someone");
+            if (target != null) {
+                o.addProperty("targetId", target.getId());
+                o.addProperty("targetName", target.getName());
+            }
+            JsonArray yesIds = new JsonArray();
+            JsonArray voterIds = new JsonArray();
+            for (Player p : voters) {
+                voterIds.add(p.getId());
+                if (voteYes.contains(p.getId())) yesIds.add(p.getId());
+            }
+            o.add("yesIds", yesIds);
+            o.add("voterIds", voterIds);
+            o.addProperty("secondsLeft", secondsLeft);
+        }));
+    }
+
+    private void kickDrawer() {
+        WebSocket drawerSocket = null;
+        Player drawer = null;
+        for (Map.Entry<WebSocket, Player> e : players.entrySet()) {
+            if (e.getValue().getId().equals(currentDrawerId)) {
+                drawerSocket = e.getKey();
+                drawer = e.getValue();
+                break;
+            }
+        }
+        if (drawer == null) return;
+        drawer.send(msg("KICKED", o -> o.addProperty("message", "You were voted out of the room.")).toString());
+        log.info("Room {}: {} was voted out", roomCode, drawer.getName());
+        removePlayer(drawerSocket, "drawer_kicked");
+        kickListener.accept(drawerSocket);
+    }
+
     private void handleCorrectGuess(Player sender) {
         sender.setGuessedThisTurn(true);
 
@@ -550,6 +723,7 @@ public class GameRoom {
     // ── Turn / game end ──
 
     private void endTurn(String reason) {
+        if (voteStarterId != null) finishVote(false, "turn_over", null);
         reportTurnEnded(reason);
         cancelPendingFutures();
         turnToken++;
@@ -591,6 +765,7 @@ public class GameRoom {
     }
 
     private void endGame() {
+        if (voteStarterId != null) finishVote(false, "turn_over", null);
         reportTurnEnded("game_over");
         cancelPendingFutures();
         turnToken++;
@@ -643,6 +818,7 @@ public class GameRoom {
         JsonArray customArr = new JsonArray();
         for (String w : customWords) customArr.add(w);
         cfg.add("customWords", customArr);
+        cfg.addProperty("customOnly", customOnly);
 
         JsonObject o = new JsonObject();
         o.addProperty("type", "ROOM_STATE");
