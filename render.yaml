@@ -1,0 +1,17 @@
+# Render Blueprint. It creates the game server and the static site that serves the pages.
+services:
+  - type: web
+    name: doodle-room-server
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+
+  - type: web
+    name: doodle-room
+    runtime: static
+    buildCommand: mkdir -p public && cp index.html pictionary.html public/ && echo "window.DOODLE_SERVER = '$DOODLE_SERVER';" > public/config.js
+    staticPublishPath: ./public
+    envVars:
+      # The server's public host without https, like doodle-room-server.onrender.com.
+      - key: DOODLE_SERVER
+        sync: false
