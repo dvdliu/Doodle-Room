@@ -393,7 +393,7 @@
     <p>Enter your name to start drawing. Your color will be assigned automatically. Open this page in multiple tabs to collaborate.</p>
     <input id="name-input" type="text" placeholder="Your name..." maxlength="24" />
     <button class="modal-btn" id="join-btn">Join →</button>
-    <div class="ws-note">Connects to ws://localhost:8080</div>
+    <div class="ws-note" id="ws-note">Connects to ws://localhost:8080</div>
   </div>
 </div>
 
@@ -482,7 +482,10 @@
 
 </div>
 
+<script src="config.js"></script>
 <script>
+const WS_URL = window.DOODLE_SERVER ? `wss://${window.DOODLE_SERVER}/draw` : 'ws://localhost:8080';
+document.getElementById('ws-note').textContent = `Connects to ${WS_URL}`;
 const $ = id => document.getElementById(id);
 
 // ── STATE ──
@@ -713,7 +716,7 @@ function send(data) {
 
 function connect(username) {
   myUsername = username;
-  ws = new WebSocket('ws://localhost:8080');
+  ws = new WebSocket(WS_URL);
 
   ws.onopen = () => {
     myUserId = 'user_' + Math.random().toString(36).slice(2, 8);

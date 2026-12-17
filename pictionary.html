@@ -288,7 +288,7 @@
     </div>
     <button class="btn secondary" id="join-room-btn">Join Room</button>
     <div class="error-text" id="entry-error"></div>
-    <div class="hint-text" style="text-align:center">Connects to ws://localhost:8081 · <a href="index.html" style="color:var(--c-purple)">← Back to free draw</a></div>
+    <div class="hint-text" style="text-align:center"><span id="ws-note">Connects to ws://localhost:8081</span> · <a href="index.html" style="color:var(--c-purple)">← Back to free draw</a></div>
   </div>
 </div>
 
@@ -440,7 +440,10 @@
   </div>
 </div>
 
+<script src="config.js"></script>
 <script>
+const WS_URL = window.DOODLE_SERVER ? `wss://${window.DOODLE_SERVER}/pictionary` : 'ws://localhost:8081';
+document.getElementById('ws-note').textContent = `Connects to ${WS_URL}`;
 const $ = id => document.getElementById(id);
 
 // ══════════════════════════ STATE ══════════════════════════
@@ -474,7 +477,7 @@ function send(obj) {
 }
 
 function connect(onOpen) {
-  ws = new WebSocket('ws://localhost:8081');
+  ws = new WebSocket(WS_URL);
   ws.onopen = () => { setStatus(true); onOpen(); };
   ws.onmessage = e => handleServerEvent(JSON.parse(e.data));
   ws.onclose = () => setStatus(false);
