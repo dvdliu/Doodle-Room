@@ -158,9 +158,24 @@
   .tool-btn:hover { background: var(--surface2); color: var(--text); }
   .tool-btn.active { background: var(--surface2); color: var(--text); border-color: var(--border); }
   .tool-sep { width: 28px; height: 1px; background: var(--border); margin: 4px 0; }
-  .color-grid-mini { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 0 8px; }
-  .color-swatch-mini { width: 100%; aspect-ratio: 1; border-radius: 5px; cursor: pointer; border: 2px solid transparent; }
-  .color-swatch-mini.active { border-color: #fff; box-shadow: 0 0 0 1px #888; }
+  .color-dot { width: 24px; height: 24px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px #555; }
+  .color-popover {
+    position: fixed; z-index: 40; background: var(--surface); border: 1px solid var(--border);
+    border-radius: 12px; padding: 12px; box-shadow: 0 8px 24px rgba(0,0,0,0.45);
+  }
+  .color-popover[hidden] { display: none; }
+  .color-popover-grid { display: grid; grid-template-columns: repeat(4, 40px); gap: 8px; }
+  .color-swatch {
+    width: 40px; height: 40px; border-radius: 8px; cursor: pointer; border: 2px solid rgba(255,255,255,0.15);
+    transition: transform 0.1s;
+  }
+  .color-swatch:hover { transform: scale(1.1); }
+  .color-swatch.active { border-color: #fff; box-shadow: 0 0 0 2px var(--c-purple); }
+  .color-custom {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 10px;
+    font-size: 12px; color: var(--muted);
+  }
+  .color-custom input { width: 64px; height: 32px; border: none; background: transparent; cursor: pointer; padding: 0; }
   .brush-slider-mini { width: 44px; accent-color: var(--c-purple); }
 
   .center-col { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
@@ -347,6 +362,12 @@
   </div>
 </div>
 
+<!-- Color picker popover (drawer only) -->
+<div class="color-popover" id="color-popover" hidden>
+  <div class="color-popover-grid" id="color-popover-grid"></div>
+  <label class="color-custom">Custom <input type="color" id="color-custom" value="#111111" /></label>
+</div>
+
 <!-- ═══ GAME SCREEN ═══ -->
 <div class="workspace" id="game-screen" hidden style="position:relative">
 
@@ -359,20 +380,7 @@
     <button class="tool-btn" id="tool-undo" data-tip="Undo">↩️</button>
     <button class="tool-btn" id="tool-clear" data-tip="Clear">🗑️</button>
     <div class="tool-sep"></div>
-    <div class="color-grid-mini" id="color-grid">
-      <div class="color-swatch-mini active" style="background:#111111" data-color="#111111"></div>
-      <div class="color-swatch-mini" style="background:#ffffff;border-color:#555" data-color="#ffffff"></div>
-      <div class="color-swatch-mini" style="background:#E24B4A" data-color="#E24B4A"></div>
-      <div class="color-swatch-mini" style="background:#378ADD" data-color="#378ADD"></div>
-      <div class="color-swatch-mini" style="background:#4CAF50" data-color="#4CAF50"></div>
-      <div class="color-swatch-mini" style="background:#F9C933" data-color="#F9C933"></div>
-      <div class="color-swatch-mini" style="background:#FF8C42" data-color="#FF8C42"></div>
-      <div class="color-swatch-mini" style="background:#C77DFF" data-color="#C77DFF"></div>
-      <div class="color-swatch-mini" style="background:#FF69B4" data-color="#FF69B4"></div>
-      <div class="color-swatch-mini" style="background:#26C6DA" data-color="#26C6DA"></div>
-      <div class="color-swatch-mini" style="background:#8B4513" data-color="#8B4513"></div>
-      <div class="color-swatch-mini" style="background:#888888" data-color="#888888"></div>
-    </div>
+    <button class="tool-btn" id="color-btn" data-tip="Color"><span class="color-dot" id="color-dot"></span></button>
     <div class="tool-sep"></div>
     <input type="range" class="brush-slider-mini" id="brush-slider" min="1" max="24" value="4" step="1" data-tip="Brush size" />
   </div>
@@ -923,6 +931,7 @@ function updateCanvasInteractivity() {
   wrap.classList.toggle('is-drawer', drawing);
   wrap.classList.toggle('not-drawer', !drawing);
   $('toolbar').classList.toggle('hidden-toolbar', !drawing);
+  if (!drawing) closeColorPopover();
   resizeCanvas();
 }
 
@@ -933,14 +942,50 @@ function updateCanvasInteractivity() {
   });
 });
 
-document.querySelectorAll('.color-swatch-mini').forEach(sw => {
-  sw.addEventListener('click', () => {
-    document.querySelectorAll('.color-swatch-mini').forEach(s => s.classList.remove('active'));
-    sw.classList.add('active');
-    currentColor = sw.dataset.color;
-    if (currentTool === 'eraser') { currentTool = 'pen'; $('tool-pen').classList.add('active'); $('tool-eraser').classList.remove('active'); }
-  });
+// ── Color picker ──
+const PALETTE = [
+  '#111111', '#888888', '#ffffff', '#8B4513',
+  '#E24B4A', '#FF8C42', '#F9C933', '#4CAF50',
+  '#2E7D32', '#26C6DA', '#378ADD', '#1A237E',
+  '#C77DFF', '#FF69B4', '#FFC0CB', '#F5DEB3',
+];
+
+function setColor(color) {
+  currentColor = color;
+  $('color-dot').style.background = color;
+  $('color-custom').value = color;
+  document.querySelectorAll('.color-swatch').forEach(sw => sw.classList.toggle('active', sw.dataset.color === color));
+  if (currentTool === 'eraser') { currentTool = 'pen'; $('tool-pen').classList.add('active'); $('tool-eraser').classList.remove('active'); }
+}
+
+PALETTE.forEach(color => {
+  const sw = document.createElement('div');
+  sw.className = 'color-swatch';
+  sw.style.background = color;
+  sw.dataset.color = color;
+  sw.addEventListener('click', () => { setColor(color); closeColorPopover(); });
+  $('color-popover-grid').appendChild(sw);
 });
+$('color-custom').addEventListener('input', e => setColor(e.target.value));
+
+function openColorPopover() {
+  const r = $('color-btn').getBoundingClientRect();
+  const pop = $('color-popover');
+  pop.hidden = false;
+  pop.style.left = (r.right + 10) + 'px';
+  pop.style.top = Math.max(8, Math.min(r.top - 40, window.innerHeight - pop.offsetHeight - 8)) + 'px';
+}
+function closeColorPopover() { $('color-popover').hidden = true; }
+
+$('color-btn').addEventListener('click', e => {
+  e.stopPropagation();
+  $('color-popover').hidden ? openColorPopover() : closeColorPopover();
+});
+document.addEventListener('pointerdown', e => {
+  if (!$('color-popover').hidden && !e.target.closest('#color-popover, #color-btn')) closeColorPopover();
+});
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeColorPopover(); });
+setColor(currentColor);
 
 $('brush-slider').addEventListener('input', () => { brushSize = parseInt($('brush-slider').value); });
 
