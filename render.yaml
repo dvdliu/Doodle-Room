@@ -12,6 +12,6 @@ services:
     buildCommand: mkdir -p public && cp index.html pictionary.html public/ && echo "window.DOODLE_SERVER = '$DOODLE_SERVER';" > public/config.js
     staticPublishPath: ./public
     envVars:
-      # The server's public host without https, like doodle-room-server.onrender.com.
+      # The server's public host, like doodle-room-server.onrender.com. A leading https:// or trailing slash is fine.
       - key: DOODLE_SERVER
         sync: false

@@ -484,7 +484,9 @@
 
 <script src="config.js"></script>
 <script>
-const WS_URL = window.DOODLE_SERVER ? `wss://${window.DOODLE_SERVER}/draw` : 'ws://localhost:8080';
+// Accept the host with or without https:// and a trailing slash.
+const DOODLE_HOST = (window.DOODLE_SERVER || '').trim().replace(/^[a-z]+:\/\//i, '').replace(/\/+$/, '');
+const WS_URL = DOODLE_HOST ? `wss://${DOODLE_HOST}/draw` : 'ws://localhost:8080';
 document.getElementById('ws-note').textContent = `Connects to ${WS_URL}`;
 const $ = id => document.getElementById(id);
 
