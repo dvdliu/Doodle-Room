@@ -2,6 +2,7 @@ package com.pictionary;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.pictionary.events.EventSink;
 import org.java_websocket.WebSocket;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -28,6 +29,16 @@ public class GameManager {
     private final Map<String, GameRoom> rooms = new ConcurrentHashMap<>();
     private final Map<WebSocket, GameRoom> socketToRoom = new ConcurrentHashMap<>();
     private final ScheduledExecutorService scheduler = Executors.newScheduledThreadPool(4);
+    private final EventSink events;
+
+    public GameManager() {
+        this(EventSink.NONE);
+    }
+
+    /** @param events where every room reports its analytics events */
+    public GameManager(EventSink events) {
+        this.events = events;
+    }
 
     public void handleMessage(WebSocket socket, String raw) {
         JsonObject json;
@@ -55,7 +66,7 @@ public class GameManager {
 
     private void createRoom(WebSocket socket, JsonObject json) {
         String code = generateRoomCode();
-        GameRoom room = new GameRoom(code, scheduler);
+        GameRoom room = new GameRoom(code, scheduler, events);
         rooms.put(code, room);
         socketToRoom.put(socket, room);
 

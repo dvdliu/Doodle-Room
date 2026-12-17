@@ -2,6 +2,7 @@ package com.pictionary;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
+import com.pictionary.events.EventSink;
 import org.java_websocket.WebSocket;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -70,9 +71,21 @@ public class GameRoom {
     private final List<ScheduledFuture<?>> pendingFutures = new ArrayList<>();
     private final List<JsonObject> strokeHistory = new ArrayList<>();
 
+    // ── Analytics ──
+    private final GameEventReporter events;
+    private String gameId;
+    private String turnId;
+    private boolean turnOpen;
+    private String turnWord;
+
     public GameRoom(String roomCode, ScheduledExecutorService scheduler) {
+        this(roomCode, scheduler, EventSink.NONE);
+    }
+
+    public GameRoom(String roomCode, ScheduledExecutorService scheduler, EventSink sink) {
         this.roomCode = roomCode;
         this.scheduler = scheduler;
+        this.events = new GameEventReporter(sink, roomCode);
     }
 
     public String getRoomCode() { return roomCode; }
@@ -99,6 +112,9 @@ public class GameRoom {
         boolean first = players.isEmpty();
         players.put(socket, player);
         if (first) player.setHost(true);
+
+        if (first) events.roomCreated(player);
+        events.playerJoined(player, players.size());
 
         // Tell the new connection which player id is theirs before anything else,
         // since ROOM_STATE's player list has no other way to say "this row is you".
@@ -130,6 +146,7 @@ public class GameRoom {
             o.addProperty("id", player.getId());
             o.addProperty("name", player.getName());
         }));
+        events.playerLeft(player, players.size(), phase);
 
         if (phase != Phase.LOBBY && phase != Phase.GAME_OVER) {
             if (players.size() < 2) {
@@ -206,6 +223,8 @@ public class GameRoom {
         }
 
         broadcast(msg("GAME_STARTED", null));
+        gameId = "g_" + UUID.randomUUID().toString().substring(0, 8);
+        events.gameStarted(gameId, rounds, drawSeconds, categories, customWords.size(), players.values());
         advanceTurn();
     }
 
@@ -264,6 +283,10 @@ public class GameRoom {
             o.addProperty("round", roundIndex + 1);
             o.addProperty("totalRounds", rounds);
         }));
+        turnId = "t_" + UUID.randomUUID().toString().substring(0, 8);
+        turnOpen = true;
+        turnWord = null;
+        events.turnStarted(gameId, turnId, roundIndex + 1, drawer);
 
         drawer.send(msg("WORD_OPTIONS", o -> {
             JsonArray arr = new JsonArray();
@@ -280,19 +303,22 @@ public class GameRoom {
         if (token != turnToken || phase != Phase.PICKING_WORD || wordOptions.isEmpty()) return;
         Player drawer = findById(currentDrawerId);
         if (drawer == null) return;
-        onWordChosen(drawer, wordOptions.get(RNG.nextInt(wordOptions.size())));
+        onWordChosen(drawer, wordOptions.get(RNG.nextInt(wordOptions.size())), true);
     }
 
     private synchronized void handleWordChoice(Player sender, JsonObject json) {
         if (phase != Phase.PICKING_WORD || !sender.getId().equals(currentDrawerId)) return;
         String word = json.has("word") ? json.get("word").getAsString() : null;
         if (word == null || !wordOptions.contains(word)) return;
-        onWordChosen(sender, word);
+        onWordChosen(sender, word, false);
     }
 
-    private void onWordChosen(Player drawer, String word) {
+    private void onWordChosen(Player drawer, String word, boolean autoPicked) {
         cancelPendingFutures();
         turnToken++;
+
+        turnWord = word;
+        events.wordChosen(gameId, turnId, word, WordBank.categoryOf(word, customWords), wordOptions, autoPicked, drawer);
 
         currentWord = word;
         usedWords.add(word.toLowerCase());
@@ -371,7 +397,14 @@ public class GameRoom {
         // brush color are two different things.
         json.addProperty("userId", sender.getId());
 
-        if ("CLEAR".equals(json.get("type").getAsString())) {
+        String type = json.get("type").getAsString();
+        int brushSize = json.has("brushSize") && json.get("brushSize").isJsonPrimitive()
+            ? (int) json.get("brushSize").getAsDouble() : 0;
+        boolean startStroke = json.has("startStroke") && json.get("startStroke").isJsonPrimitive()
+            && json.get("startStroke").getAsBoolean();
+        events.drawMessage(gameId, turnId, sender, type, brushSize, startStroke);
+
+        if ("CLEAR".equals(type)) {
             strokeHistory.clear();
         } else {
             // Safe to store the parsed object as-is (not a copy): GameManager hands us a
@@ -404,6 +437,7 @@ public class GameRoom {
                 return;
             }
             String kind = levenshtein(normalizedGuess, normalizedWord) == 1 ? "close" : "normal";
+            events.guess(gameId, turnId, sender, kind, Math.max(secondsLeft, 0), 0, 0);
             broadcastChat(sender, text, kind, 0);
             return;
         }
@@ -427,6 +461,7 @@ public class GameRoom {
         Player drawer = findById(currentDrawerId);
         if (drawer != null) drawer.setScore(drawer.getScore() + 10); // drawer participation bonus
 
+        events.guess(gameId, turnId, sender, "correct", Math.max(secondsLeft, 0), points, priorCorrectGuessers + 1);
         broadcastChat(sender, null, "correct", points);
         broadcastScores();
 
@@ -485,6 +520,7 @@ public class GameRoom {
     // ── Turn / game end ──
 
     private void endTurn(String reason) {
+        reportTurnEnded(reason);
         cancelPendingFutures();
         turnToken++;
         phase = Phase.TURN_END;
@@ -505,13 +541,36 @@ public class GameRoom {
         }, TURN_END_DELAY_MS, TimeUnit.MILLISECONDS));
     }
 
+    /**
+     * Reports the end of the current turn once. endTurn can run twice for one turn, for example
+     * when the drawer leaves during the pause after a turn, and a game can end in the middle of
+     * a turn, so the turnOpen flag keeps the analytics to one TURN_ENDED per turn.
+     */
+    private void reportTurnEnded(String reason) {
+        if (!turnOpen) return;
+        turnOpen = false;
+        int guessers = 0;
+        int correct = 0;
+        for (Player p : players.values()) {
+            if (p.getId().equals(currentDrawerId)) continue;
+            guessers++;
+            if (p.isGuessedThisTurn()) correct++;
+        }
+        int secondsUsed = turnWord == null ? 0 : drawSeconds - Math.max(secondsLeft, 0);
+        events.turnEnded(gameId, turnId, findById(currentDrawerId), turnWord, reason, correct, guessers, secondsUsed);
+    }
+
     private void endGame() {
+        reportTurnEnded("game_over");
         cancelPendingFutures();
         turnToken++;
         phase = Phase.GAME_OVER;
 
         List<Player> ranked = new ArrayList<>(players.values());
         ranked.sort((a, b) -> b.getScore() - a.getScore());
+        if (gameId != null) {
+            events.gameOver(gameId, Math.min(roundIndex + 1, rounds), ranked);
+        }
 
         broadcast(msg("GAME_OVER", o -> {
             JsonArray arr = new JsonArray();

@@ -86,4 +86,25 @@ public class WordBank {
         }
         return result;
     }
+
+    /**
+     * The category a word came from, for analytics. Returns easy, medium, or hard for built-in
+     * words, "custom" for host-added words, and "unknown" otherwise. A custom word that is also
+     * built in reports its built-in category.
+     */
+    public static String categoryOf(String word, List<String> customWords) {
+        if (word == null) return "unknown";
+        if (containsIgnoreCase(EASY_WORDS, word)) return EASY;
+        if (containsIgnoreCase(MEDIUM_WORDS, word)) return MEDIUM;
+        if (containsIgnoreCase(HARD_WORDS, word)) return HARD;
+        if (customWords != null) {
+            for (String w : customWords) if (w.equalsIgnoreCase(word)) return "custom";
+        }
+        return "unknown";
+    }
+
+    private static boolean containsIgnoreCase(String[] words, String word) {
+        for (String w : words) if (w.equalsIgnoreCase(word)) return true;
+        return false;
+    }
 }

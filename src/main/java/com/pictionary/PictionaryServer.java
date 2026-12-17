@@ -1,5 +1,6 @@
 package com.pictionary;
 
+import com.pictionary.events.EventSink;
 import org.java_websocket.WebSocket;
 import org.java_websocket.handshake.ClientHandshake;
 import org.java_websocket.server.WebSocketServer;
@@ -18,11 +19,16 @@ public class PictionaryServer extends WebSocketServer {
 
     private static final Logger log = LoggerFactory.getLogger(PictionaryServer.class);
 
-    private final GameManager gameManager = new GameManager();
+    private final GameManager gameManager;
 
     public PictionaryServer(int port) {
+        this(port, EventSink.NONE);
+    }
+
+    public PictionaryServer(int port, EventSink events) {
         super(new InetSocketAddress(port));
         setReuseAddr(true);
+        this.gameManager = new GameManager(events);
     }
 
     @Override
@@ -57,7 +63,9 @@ public class PictionaryServer extends WebSocketServer {
 
     public static void main(String[] args) throws InterruptedException {
         int port = args.length > 0 ? Integer.parseInt(args[0]) : 8081;
-        PictionaryServer server = new PictionaryServer(port);
+        // Off unless MINISTREAM_INGEST_URL is set, in which case game events go to the analytics pipeline.
+        EventSink events = EventSink.fromEnvironment();
+        PictionaryServer server = new PictionaryServer(port, events);
         server.start();
 
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
@@ -66,6 +74,8 @@ public class PictionaryServer extends WebSocketServer {
                 server.stop(1000);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
+            } finally {
+                events.close();
             }
         }));
     }
