@@ -498,6 +498,7 @@ let currentColor = '#7F77DD';
 let brushSize = 4;
 let isDrawing = false;
 let lineStart = null;
+let myLastPoint = null;  // last point of my own stroke
 let undoStack = [];   // array of ImageData snapshots
 let peers = {};        // userId → { username, color, avatar el, cursor el }
 
@@ -583,19 +584,28 @@ function getPos(e) {
   return { x: src.clientX - rect.left, y: src.clientY - rect.top };
 }
 
-function applyDraw(event) {
-  ctx.lineWidth = event.brushSize || brushSize;
-  ctx.strokeStyle = event.type === 'ERASER' ? '#ffffff' : event.color;
+// Last point of each person's current stroke, keyed by user id.
+// Every move draws its own segment, so strokes from different people never join.
+const lastPoints = {};
+
+function drawSegment(from, to, color, size) {
+  ctx.lineWidth = size;
+  ctx.strokeStyle = color;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
+  ctx.beginPath();
+  ctx.moveTo(from.x, from.y);
+  ctx.lineTo(to.x, to.y);
+  ctx.stroke();
+}
 
-  if (event.startStroke) {
-    ctx.beginPath();
-    ctx.moveTo(event.x, event.y);
-  } else {
-    ctx.lineTo(event.x, event.y);
-    ctx.stroke();
+function applyDraw(event) {
+  const point = { x: event.x, y: event.y };
+  if (!event.startStroke) {
+    const from = lastPoints[event.userId] || point;
+    drawSegment(from, point, event.color, event.brushSize || brushSize);
   }
+  lastPoints[event.userId] = point;
 }
 
 function applyLine(event) {
@@ -638,12 +648,7 @@ canvas.addEventListener('pointerdown', e => {
 
   isDrawing = true;
   const color = currentTool === 'eraser' ? '#ffffff' : currentColor;
-  ctx.lineWidth = brushSize;
-  ctx.strokeStyle = color;
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-  ctx.beginPath();
-  ctx.moveTo(pos.x, pos.y);
+  myLastPoint = pos;
 
   send({ type:'DRAW', x:pos.x, y:pos.y, color, brushSize, startStroke:true });
 });
@@ -670,8 +675,8 @@ canvas.addEventListener('pointermove', e => {
   }
 
   const color = currentTool === 'eraser' ? '#ffffff' : currentColor;
-  ctx.lineTo(pos.x, pos.y);
-  ctx.stroke();
+  drawSegment(myLastPoint || pos, pos, color, brushSize);
+  myLastPoint = pos;
   send({ type:'DRAW', x:pos.x, y:pos.y, color, brushSize, startStroke:false });
 });
 
@@ -775,6 +780,7 @@ function handleServerEvent(ev) {
       break;
 
     case 'USER_LEAVE':
+      delete lastPoints[ev.userId];
       removePeer(ev.userId);
       logActivity((ev.username || 'Someone') + ' left', '#888');
       updatePeerCount();
