@@ -103,8 +103,13 @@ whiteboard/
 │   ├── PictionaryServer.java        # Entry point + WebSocket lifecycle handlers
 │   ├── GameManager.java             # Room-code registry; routes sockets to their GameRoom
 │   ├── GameRoom.java                # Per-lobby state machine: turns, timers, guessing, scoring
-│   ├── Player.java                  # Per-player state (id, name, color, score, host flag)
-│   └── WordBank.java                # Built-in categorized word lists + word-option picker
+│   ├── GameEventReporter.java       # Turns what happens in a room into analytics events
+│   ├── Player.java                  # Per-player state (id, name, color, score, host and bot flags)
+│   ├── WordBank.java                # Built-in categorized word lists + word-option picker
+│   └── events/
+│       ├── EventSink.java           # Where analytics events go, off unless configured
+│       └── HttpEventPublisher.java  # Batches events and POSTs them to the ingest gateway
+├── src/test/java/com/pictionary/    # Tests for the event publisher and GameRoom's events
 └── target/                          # Maven build output (gitignored)
 ```
 
@@ -148,8 +153,8 @@ Client → server:
 
 | Type                  | Sent by         | Purpose                                              |
 | --------------------- | --------------- | ----------------------------------------------------- |
-| `CREATE_ROOM`         | anyone          | Create a new lobby; sender becomes host              |
-| `JOIN_ROOM`           | anyone          | Join an existing lobby by room code                  |
+| `CREATE_ROOM`         | anyone          | Create a new lobby; sender becomes host. Bots add `"clientType": "bot"` |
+| `JOIN_ROOM`           | anyone          | Join an existing lobby by room code. Bots add `"clientType": "bot"` |
 | `LEAVE_ROOM`          | anyone          | Leave the current lobby                               |
 | `LOBBY_UPDATE_CONFIG` | host, in LOBBY  | Set rounds / draw time / word categories / custom words |
 | `START_GAME`          | host, in LOBBY  | Shuffle turn order and begin round 1                  |
@@ -184,6 +189,48 @@ Server → client:
 
 **Letter reveals**: up to `min(5, letterCount/2)` random letters are revealed at evenly spaced points across the configured draw time.
 
+## Analytics events
+
+The Pictionary server can report what happens in each game to
+[mini-stream](https://github.com/dvdliu/mini-stream), a streaming analytics pipeline. It's off
+by default. Set `MINISTREAM_INGEST_URL` to the pipeline's ingest gateway to turn it on.
+
+```bash
+MINISTREAM_INGEST_URL=http://localhost:8090/v1/events ./start-pictionary-server.sh
+```
+
+When it's on, `GameRoom` reports each step of a game, such as a room being created, a player
+joining, a turn starting, a word being chosen, each stroke, each guess, a turn ending, and the
+game ending. Every event carries the room code and an event time, and turn events also carry a
+game id and turn id so the pipeline can piece a turn back together.
+
+A few things are deliberate.
+
+- **Nothing personal is sent.** Players are identified by their random id and whether they're
+  a bot. Names are never sent, and a guess is reported only as `normal`, `close`, or `correct`,
+  never as the text someone typed.
+- **Strokes are summarized.** The drawer's browser sends a `DRAW` message for every mouse
+  movement. Instead of one event per point, each stroke becomes one `STROKE` event with its
+  point count and brush size.
+- **Bots are labeled.** A client that joins with `"clientType": "bot"`, like the
+  [AI player](https://github.com/dvdliu/doodle-room-ai-player), is flagged on every event about
+  it, so the pipeline can compare AI and human players. Bots play by exactly the same rules.
+- **Analytics can't slow a game down.** Publishing only adds the event to an in-memory queue.
+  A background thread sends batches over HTTP. If the gateway is down, the batch is retried
+  with backoff, and if the queue fills up during a long outage, new events are dropped and
+  counted instead of stalling the game.
+
+## Tests
+
+```bash
+mvn test
+```
+
+`HttpEventPublisherTest` runs the publisher against a fake gateway and covers batching, retries
+after an outage, refused batches, a full queue, and sending what's left on shutdown.
+`GameRoomEventsTest` plays real turns through `GameRoom` with fake sockets and checks every
+event it reports, including that no names or chat text get out.
+
 ## Dependencies
 
 Pulled in by Maven from `pom.xml`:
@@ -191,4 +238,5 @@ Pulled in by Maven from `pom.xml`:
 - [`Java-WebSocket`](https://github.com/TooTallNate/Java-WebSocket) — WebSocket server implementation
 - [`Gson`](https://github.com/google/gson) — JSON serialization
 - `slf4j-simple` — logging
+- [`JUnit 5`](https://junit.org/junit5/) — tests only
 
