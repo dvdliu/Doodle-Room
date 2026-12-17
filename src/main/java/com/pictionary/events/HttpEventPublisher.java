@@ -141,6 +141,9 @@ public final class HttpEventPublisher implements EventSink {
     /**
      * Waits for at least one event, then keeps taking events until the batch is full or the
      * linger time passes. Returns false when closing and the queue is empty.
+     *
+     * Every wait is at most WAIT_SLICE_MS, so a close in the middle of a long linger is noticed
+     * quickly and the batch goes out right away instead of after the linger.
      */
     private boolean fillBatch(List<JsonObject> batch) throws InterruptedException {
         JsonObject first = null;
@@ -148,20 +151,27 @@ public final class HttpEventPublisher implements EventSink {
             if (closing && queue.isEmpty()) {
                 return false;
             }
-            first = queue.poll(100, TimeUnit.MILLISECONDS);
+            first = queue.poll(WAIT_SLICE_MS, TimeUnit.MILLISECONDS);
         }
         batch.add(first);
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(config.lingerMs());
         while (batch.size() < config.maxBatch()) {
-            long waitNanos = closing ? 0 : deadline - System.nanoTime();
-            JsonObject next = waitNanos > 0 ? queue.poll(waitNanos, TimeUnit.NANOSECONDS) : queue.poll();
+            JsonObject next = queue.poll();
             if (next == null) {
-                break;
+                long remaining = deadline - System.nanoTime();
+                if (closing || remaining <= 0) {
+                    break;
+                }
+                next = queue.poll(Math.min(remaining, TimeUnit.MILLISECONDS.toNanos(WAIT_SLICE_MS)), TimeUnit.NANOSECONDS);
             }
-            batch.add(next);
+            if (next != null) {
+                batch.add(next);
+            }
         }
         return true;
     }
+
+    private static final long WAIT_SLICE_MS = 50;
 
     private enum Outcome { DONE, RETRY }
 

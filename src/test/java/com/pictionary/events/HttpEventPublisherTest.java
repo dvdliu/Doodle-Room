@@ -145,8 +145,13 @@ class HttpEventPublisherTest {
         for (int i = 0; i < 10; i++) {
             publisher.publish("GUESS", "K3QX7", payload(i));
         }
-        publisher.close(); // the long linger would otherwise hold these for 10 seconds
+        // Let the sender pick the events up and start waiting out its 10 second linger.
+        Thread.sleep(200);
+        long started = System.nanoTime();
+        publisher.close();
+        long tookMs = (System.nanoTime() - started) / 1_000_000;
         assertEquals(10, received());
+        assertTrue(tookMs < 2000, "close should cut the linger short, took " + tookMs + "ms");
     }
 
     @Test
