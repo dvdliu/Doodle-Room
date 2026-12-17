@@ -170,8 +170,8 @@ Server → client:
 | `YOU_ARE`       | one connection | Tells a newly-joined socket its own player id                   |
 | `ROOM_STATE`    | one or all     | Full snapshot: room code, players, config, phase, current turn  |
 | `PLAYER_JOINED` / `PLAYER_LEFT` | all | A player connected/disconnected                            |
-| `GAME_STARTED`  | all            | The lobby just started a game                                    |
-| `TURN_START`    | all            | Who's drawing this turn, and the round number                    |
+| `GAME_STARTED`  | all            | The lobby just started a game, with its `gameId`                 |
+| `TURN_START`    | all            | Who's drawing this turn, the round number, and the `gameId` and `turnId` |
 | `WORD_OPTIONS`  | drawer only    | The 3 words to choose from                                        |
 | `YOUR_WORD`     | drawer only    | The word they picked                                              |
 | `WORD_SELECTED` | all            | The masked word (`"_ _ _"`) and draw time for this turn          |

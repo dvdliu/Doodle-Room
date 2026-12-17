@@ -153,9 +153,12 @@ class GameRoomEventsTest {
         assertEquals(1, ended.get("guesserCount").getAsInt());
         assertEquals(3, ended.get("strokeCount").getAsInt(), "a clear is not a stroke");
 
-        // Every event in the turn shares the game and turn ids.
+        // Every event in the turn shares the game and turn ids, and players are told the same ids.
         String gameId = ofType("GAME_STARTED").get(0).payload().get("gameId").getAsString();
         String turnId = ofType("TURN_STARTED").get(0).payload().get("turnId").getAsString();
+        assertEquals(gameId, lastFrom(guesser, "GAME_STARTED").get("gameId").getAsString());
+        assertEquals(turnId, lastFrom(guesser, "TURN_START").get("turnId").getAsString());
+        assertEquals(gameId, lastFrom(guesser, "TURN_START").get("gameId").getAsString());
         for (Event e : events.subList(4, events.size())) {
             assertEquals(gameId, e.payload().get("gameId").getAsString(), e.type());
             assertEquals(turnId, e.payload().get("turnId").getAsString(), e.type());

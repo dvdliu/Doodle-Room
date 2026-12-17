@@ -222,8 +222,8 @@ public class GameRoom {
             p.setGuessedThisTurn(false);
         }
 
-        broadcast(msg("GAME_STARTED", null));
         gameId = "g_" + UUID.randomUUID().toString().substring(0, 8);
+        broadcast(msg("GAME_STARTED", o -> o.addProperty("gameId", gameId)));
         events.gameStarted(gameId, rounds, drawSeconds, categories, customWords.size(), players.values());
         advanceTurn();
     }
@@ -277,13 +277,16 @@ public class GameRoom {
             wordOptions = WordBank.pickOptions(3, WordBank.ALL_CATEGORIES, Collections.emptyList(), Collections.emptySet());
         }
 
+        // Clients get the turn id too, so a bot's own telemetry can be joined with the server's events.
+        turnId = "t_" + UUID.randomUUID().toString().substring(0, 8);
         broadcast(msg("TURN_START", o -> {
             o.addProperty("drawerId", drawer.getId());
             o.addProperty("drawerName", drawer.getName());
             o.addProperty("round", roundIndex + 1);
             o.addProperty("totalRounds", rounds);
+            o.addProperty("gameId", gameId);
+            o.addProperty("turnId", turnId);
         }));
-        turnId = "t_" + UUID.randomUUID().toString().substring(0, 8);
         turnOpen = true;
         turnWord = null;
         events.turnStarted(gameId, turnId, roundIndex + 1, drawer);
