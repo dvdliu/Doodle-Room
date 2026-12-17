@@ -176,6 +176,35 @@
     font-size: 12px; color: var(--muted);
   }
   .color-custom input { width: 64px; height: 32px; border: none; background: transparent; cursor: pointer; padding: 0; }
+
+  /* Emoji reactions */
+  .reaction-bar {
+    position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 25;
+    display: flex; gap: 2px; padding: 6px; background: rgba(26,26,30,0.92);
+    border: 1px solid var(--border); border-radius: 999px; box-shadow: 0 4px 16px rgba(0,0,0,0.3);
+  }
+  .reaction-bar[hidden] { display: none; }
+  .reaction-btn {
+    width: 42px; height: 42px; font-size: 24px; line-height: 1; border: none; border-radius: 50%;
+    background: transparent; cursor: pointer; transition: transform 0.1s, background 0.1s;
+  }
+  .reaction-btn:hover { background: var(--surface2); transform: scale(1.15); }
+  .reaction-btn:active { transform: scale(0.95); }
+  .reaction-float {
+    position: absolute; bottom: 70px; z-index: 24; pointer-events: none;
+    display: flex; flex-direction: column; align-items: center;
+    animation: reaction-rise 2.4s ease-out forwards;
+  }
+  .reaction-float .reaction-emoji { font-size: 36px; line-height: 1; }
+  .reaction-float .reaction-name {
+    margin-top: 2px; padding: 1px 7px; border-radius: 999px; font-size: 10px; color: #fff; white-space: nowrap;
+  }
+  @keyframes reaction-rise {
+    0%   { opacity: 0; transform: translateY(0) scale(0.5); }
+    12%  { opacity: 1; transform: translateY(-14px) scale(1.1); }
+    25%  { transform: translateY(-50px) scale(1); }
+    100% { opacity: 0; transform: translateY(-280px) scale(1); }
+  }
   .brush-slider-mini { width: 44px; accent-color: var(--c-purple); }
 
   .center-col { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
@@ -399,6 +428,9 @@
     <div class="canvas-wrap not-drawer" id="canvas-wrap">
       <canvas id="canvas"></canvas>
 
+      <!-- Emoji reactions (guessers, while someone draws) -->
+      <div class="reaction-bar" id="reaction-bar" hidden></div>
+
       <!-- Word choice overlay (drawer only) -->
       <div class="overlay-center" id="word-choice-overlay" hidden>
         <div class="word-choice-card">
@@ -544,6 +576,7 @@ function handleServerEvent(ev) {
     case 'TIMER_TICK': onTimerTick(ev); break;
     case 'LETTER_REVEAL': state.maskedWord = ev.maskedWord; renderWordDisplay(); break;
     case 'CHAT_MESSAGE': onChatMessage(ev); break;
+    case 'REACTION': showReaction(ev); break;
     case 'SCORE_UPDATE': onScoreUpdate(ev); break;
     case 'TURN_END': onTurnEnd(ev); break;
     case 'GAME_OVER': onGameOver(ev); break;
@@ -883,6 +916,7 @@ function updateGuessInputEnabled() {
   const disable = isDrawer() || state.phase !== 'DRAWING' || iGuessedAlready;
   $('guess-input').disabled = disable;
   $('guess-send-btn').disabled = disable;
+  updateReactionBar();
   $('guess-input').placeholder = isDrawer() ? "You're drawing — can't guess!"
     : (iGuessedAlready ? 'You guessed it! 🎉' : 'Type a guess or chat...');
 }
@@ -932,6 +966,7 @@ function updateCanvasInteractivity() {
   wrap.classList.toggle('not-drawer', !drawing);
   $('toolbar').classList.toggle('hidden-toolbar', !drawing);
   if (!drawing) closeColorPopover();
+  updateReactionBar();
   resizeCanvas();
 }
 
@@ -986,6 +1021,37 @@ document.addEventListener('pointerdown', e => {
 });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeColorPopover(); });
 setColor(currentColor);
+
+// ── Emoji reactions ──
+// The server accepts only these. GameRoom.REACTIONS lists the same ones.
+const REACTIONS = ['😂', '😍', '🔥', '👏', '🤔', '😮', '💀', '❤️'];
+
+REACTIONS.forEach(emoji => {
+  const btn = document.createElement('button');
+  btn.className = 'reaction-btn';
+  btn.textContent = emoji;
+  btn.addEventListener('click', () => send({ type: 'REACTION', emoji }));
+  $('reaction-bar').appendChild(btn);
+});
+
+function updateReactionBar() {
+  $('reaction-bar').hidden = state.phase !== 'DRAWING' || isDrawer();
+}
+
+function showReaction(ev) {
+  // Keep the screen readable if lots arrive at once.
+  if (wrap.querySelectorAll('.reaction-float').length >= 30) return;
+  const el = document.createElement('div');
+  el.className = 'reaction-float';
+  el.style.left = (8 + Math.random() * 80) + '%';
+  el.innerHTML = `<span class="reaction-emoji"></span><span class="reaction-name"></span>`;
+  el.querySelector('.reaction-emoji').textContent = ev.emoji;
+  const name = el.querySelector('.reaction-name');
+  name.textContent = ev.fromName;
+  name.style.background = ev.color || '#555';
+  el.addEventListener('animationend', () => el.remove());
+  wrap.appendChild(el);
+}
 
 $('brush-slider').addEventListener('input', () => { brushSize = parseInt($('brush-slider').value); });
 

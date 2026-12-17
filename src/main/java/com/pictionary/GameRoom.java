@@ -9,6 +9,7 @@ import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -40,6 +41,10 @@ public class GameRoom {
     private static final int STROKE_HISTORY_LIMIT = 800;
     private static final Random RNG = new Random();
 
+    // Emoji guessers can send while someone draws. pictionary.html shows the same list.
+    static final Set<String> REACTIONS = Set.of("😂", "😍", "🔥", "👏", "🤔", "😮", "💀", "❤️");
+    private static final long REACTION_COOLDOWN_MS = 250;
+
     public enum Phase { LOBBY, PICKING_WORD, DRAWING, TURN_END, GAME_OVER }
 
     private interface Filler { void fill(JsonObject o); }
@@ -68,6 +73,7 @@ public class GameRoom {
     private final Set<String> usedWords = new HashSet<>();
     private int secondsLeft;
     private int turnToken = 0;
+    private final Map<String, Long> lastReactionAt = new HashMap<>();
     private final List<ScheduledFuture<?>> pendingFutures = new ArrayList<>();
     private final List<JsonObject> strokeHistory = new ArrayList<>();
 
@@ -137,6 +143,7 @@ public class GameRoom {
 
         boolean wasHost = player.isHost();
         boolean wasDrawer = player.getId().equals(currentDrawerId);
+        lastReactionAt.remove(player.getId());
 
         if (wasHost && !players.isEmpty()) {
             players.values().iterator().next().setHost(true);
@@ -175,6 +182,7 @@ public class GameRoom {
             case "WORD_CHOICE": handleWordChoice(sender, json); break;
             case "DRAW": case "LINE": case "CLEAR": handleDrawEvent(sender, json); break;
             case "CHAT_GUESS": handleChatGuess(sender, json); break;
+            case "REACTION": handleReaction(sender, json); break;
             case "LEAVE_ROOM": break; // handled by GameManager (socket bookkeeping)
             default: log.warn("Room {}: unknown message type '{}'", roomCode, type);
         }
@@ -446,6 +454,25 @@ public class GameRoom {
         }
 
         broadcastChat(sender, text, "normal", 0);
+    }
+
+    /** Guessers can react while the drawer draws. Each player can send one every REACTION_COOLDOWN_MS. */
+    private synchronized void handleReaction(Player sender, JsonObject json) {
+        if (phase != Phase.DRAWING || sender.getId().equals(currentDrawerId)) return;
+        String emoji = json.has("emoji") && json.get("emoji").isJsonPrimitive() ? json.get("emoji").getAsString() : "";
+        if (!REACTIONS.contains(emoji)) return;
+
+        long now = System.currentTimeMillis();
+        Long last = lastReactionAt.get(sender.getId());
+        if (last != null && now - last < REACTION_COOLDOWN_MS) return;
+        lastReactionAt.put(sender.getId(), now);
+
+        broadcast(msg("REACTION", o -> {
+            o.addProperty("fromId", sender.getId());
+            o.addProperty("fromName", sender.getName());
+            o.addProperty("color", sender.getColor());
+            o.addProperty("emoji", emoji);
+        }));
     }
 
     private void handleCorrectGuess(Player sender) {

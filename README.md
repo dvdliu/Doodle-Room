@@ -181,6 +181,7 @@ Client → server:
 | `WORD_CHOICE`         | current drawer  | Pick one of the 3 offered words                       |
 | `DRAW` / `LINE` / `CLEAR` | current drawer | Same shape as the whiteboard's draw events, relayed to the room |
 | `CHAT_GUESS`          | anyone          | A chat message; evaluated as a guess if you're an active guesser |
+| `REACTION`            | guessers, while DRAWING | An emoji reaction to the drawing, like `{"type":"REACTION","emoji":"🔥"}` |
 
 Server → client:
 
@@ -198,6 +199,7 @@ Server → client:
 | `LETTER_REVEAL` | all            | An updated masked word with one more letter revealed              |
 | `CHAT_MESSAGE`  | all            | `kind: "normal" \| "close" \| "correct"` — see below              |
 | `SCORE_UPDATE`  | all            | Latest scores after a correct guess                               |
+| `REACTION`      | all            | An emoji someone sent, with their name and color                  |
 | `TURN_END`      | all            | Reveals the real word; reason is `timeout`, `all_guessed`, or `drawer_left` |
 | `GAME_OVER`     | all            | Final scores, sorted highest first                                 |
 | `ERROR`         | one connection | A rejected action (wrong turn, room not found, etc.)               |
@@ -205,6 +207,8 @@ Server → client:
 **Guess evaluation** (`CHAT_MESSAGE.kind`): an exact case-insensitive match is `correct` (hides the raw guess, shows "🎉 X guessed it!" instead, and awards points); a guess exactly one Levenshtein edit away from the word is `close` (shown with a 🔥 "so close!" tag); everything else is plain `normal` chat.
 
 **Scoring**: a correct guess earns `max(20, 100 - 20×priorCorrectGuessers) + min(30, secondsLeft/2)` points (faster and earlier guesses score more); the drawer earns a flat +10 per correct guesser.
+
+**Reactions**: while someone draws, the other players can send emoji that float up over the drawing for everyone. The server accepts only the emoji in `GameRoom.REACTIONS`, ignores the drawer, and takes at most one reaction per player every 250ms.
 
 **Letter reveals**: up to `min(5, letterCount/2)` random letters are revealed at evenly spaced points across the configured draw time.
 

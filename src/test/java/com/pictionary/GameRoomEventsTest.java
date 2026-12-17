@@ -179,6 +179,48 @@ class GameRoomEventsTest {
         assertEquals(1, over.getAsJsonArray("scores").get(0).getAsJsonObject().get("rank").getAsInt());
     }
 
+    private long countFrom(WebSocket socket, String type) {
+        return inbox.get(socket).stream().filter(m -> m.get("type").getAsString().equals(type)).count();
+    }
+
+    @Test
+    void onlyGuessersCanReactAndOnlyWhileTheDrawerDraws() throws InterruptedException {
+        GameRoom room = new GameRoom("REACT", scheduler, recorder);
+        WebSocket a = fakeSocket();
+        WebSocket b = fakeSocket();
+        Player playerA = room.addPlayer(a, "Ann", false);
+        room.addPlayer(b, "Bo", false);
+
+        room.handleMessage(a, msg("{\"type\":\"START_GAME\"}"));
+        String drawerId = ofType("TURN_STARTED").get(0).payload().get("drawerId").getAsString();
+        WebSocket drawer = drawerId.equals(playerA.getId()) ? a : b;
+        WebSocket guesser = drawer == a ? b : a;
+
+        // Ignored while the drawer is still picking a word.
+        room.handleMessage(guesser, msg("{\"type\":\"REACTION\",\"emoji\":\"🔥\"}"));
+        assertEquals(0, countFrom(drawer, "REACTION"));
+
+        String word = lastFrom(drawer, "WORD_OPTIONS").getAsJsonArray("words").get(0).getAsString();
+        room.handleMessage(drawer, msg("{\"type\":\"WORD_CHOICE\",\"word\":\"" + word + "\"}"));
+
+        room.handleMessage(guesser, msg("{\"type\":\"REACTION\",\"emoji\":\"🔥\"}"));
+        assertEquals(1, countFrom(drawer, "REACTION"));
+        assertEquals(1, countFrom(guesser, "REACTION"));
+        JsonObject reaction = lastFrom(drawer, "REACTION");
+        assertEquals("🔥", reaction.get("emoji").getAsString());
+        assertFalse(reaction.get("fromName").getAsString().isEmpty());
+
+        // Too soon after the last one, from the drawer, and not in the list.
+        room.handleMessage(guesser, msg("{\"type\":\"REACTION\",\"emoji\":\"😂\"}"));
+        room.handleMessage(drawer, msg("{\"type\":\"REACTION\",\"emoji\":\"😂\"}"));
+        Thread.sleep(300);
+        room.handleMessage(guesser, msg("{\"type\":\"REACTION\",\"emoji\":\"🍕\"}"));
+        assertEquals(1, countFrom(drawer, "REACTION"));
+
+        room.handleMessage(guesser, msg("{\"type\":\"REACTION\",\"emoji\":\"❤️\"}"));
+        assertEquals(2, countFrom(drawer, "REACTION"));
+    }
+
     @Test
     void drawerLeavingMidTurnEndsTheTurnOnce() {
         GameRoom room = new GameRoom("FGHJK", scheduler, recorder);
