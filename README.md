@@ -162,7 +162,7 @@ Example draw event:
 }
 ```
 
-The server stamps each event with the user's server-assigned color before re-broadcasting it (so clients can't spoof colors). New connections receive a replay of the last 500 events so the board looks consistent on join.
+Each stroke keeps the brush color its user picked. The server uses the user's assigned color only when a stroke's color is not a valid hex code. New connections receive a replay of the last 500 events so the board looks consistent on join.
 
 ### Pictionary (`PictionaryServer`, port 8081)
 

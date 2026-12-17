@@ -7,6 +7,7 @@ import org.slf4j.LoggerFactory;
 
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Pattern;
 
 /**
  * Manages connected users and broadcasts drawing events. Thread-safe — uses
@@ -17,6 +18,9 @@ public class RoomManager {
     private static final Logger log = LoggerFactory.getLogger(RoomManager.class);
 
     private final Gson gson = new Gson();
+
+    // A brush color like #1D9E75
+    private static final Pattern HEX_COLOR = Pattern.compile("^#[0-9a-fA-F]{6}$");
 
     // socket → session lookup (O(1) broadcast per message)
     private final Map<WebSocket, UserSession> sessions = new ConcurrentHashMap<>();
@@ -45,15 +49,18 @@ public class RoomManager {
     }
 
     /**
-     * Handle an incoming draw event. Stamps the user color, stores in history,
+     * Handle an incoming draw event. Checks the brush color, stores in history,
      * and broadcasts to all OTHER connected peers.
      */
     public void onDraw(WebSocket socket, DrawEvent event) {
         UserSession session = sessions.get(socket);
         if (session == null) return;
 
-        // Stamp authoritative color from server-side session (clients can't spoof it)
-        event.setColor(session.getColor());
+        // Keep the brush color the user picked. Fall back to their assigned color
+        // when the client sends something that is not a hex color.
+        if (event.getColor() == null || !HEX_COLOR.matcher(event.getColor()).matches()) {
+            event.setColor(session.getColor());
+        }
         event.setUserId(session.getUserId());
         event.setUsername(session.getUsername());
 
