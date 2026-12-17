@@ -85,6 +85,20 @@ java -cp target/collaborative-whiteboard-1.0-SNAPSHOT.jar com.pictionary.Piction
 
 You should see `Pictionary server started on ws://localhost:8081` in the terminal.
 
+## Deploying to Render
+
+Render hosts the game as two services. One is a Java server that runs both modes on one port. The other is a static site that serves the pages. `render.yaml` describes both.
+
+Locally the modes still use two servers on ports 8080 and 8081. When hosted, `DoodleRoomServer` handles both. Clients on `/pictionary` reach the Pictionary game and clients on `/draw` reach the whiteboard. It listens on the port in the `PORT` variable.
+
+1. Push the repo to GitHub.
+2. In Render, choose New and then Blueprint, and pick the repo.
+3. Render asks for `DOODLE_SERVER`. Enter `doodle-room-server.onrender.com`.
+4. When both services finish deploying, open the server in the Render dashboard and check its URL. If it differs from what you entered, update `DOODLE_SERVER` on the `doodle-room` site and redeploy it.
+5. Open the `doodle-room` site URL to play.
+
+The free plan puts the server to sleep after 15 minutes with no traffic. The first visit after that can take about a minute while it wakes up. Rooms and games live in memory, so they reset whenever the server restarts.
+
 ## Project layout
 
 ```
@@ -92,8 +106,13 @@ whiteboard/
 ├── pom.xml                          # Maven config: dependencies, build settings (shared by both modes)
 ├── index.html                       # Free Draw frontend + mode-select landing screen
 ├── pictionary.html                  # Pictionary game frontend
+├── config.js                        # Deployed server host, empty for local play
+├── Dockerfile                       # Builds and runs the combined server for hosting
+├── render.yaml                      # Render Blueprint for the server and the static site
 ├── start-server.sh                  # Build + run helper — Free Draw (port 8080)
 ├── start-pictionary-server.sh       # Build + run helper — Pictionary (port 8081)
+├── src/main/java/com/doodleroom/
+│   └── DoodleRoomServer.java        # Hosted entry point that runs both modes on one port
 ├── src/main/java/com/whiteboard/
 │   ├── WhiteboardServer.java        # Entry point + WebSocket lifecycle handlers
 │   ├── RoomManager.java             # Broadcast logic, session map, history buffer
